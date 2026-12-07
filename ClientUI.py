@@ -123,7 +123,29 @@ if st.session_state['analysis_results']:
             if output_format == "PDF":
                 st.markdown(report_markdown)
             else:
-                st.dataframe(pd.DataFrame(st.session_state['analysis_results']))
+                st.dataframe(
+                    pd.DataFrame(MetaboliteAnalyzer.get_excel_summary_rows(
+                        st.session_state['analysis_results']
+                    )),
+                    use_container_width=True,
+                )
+        with st.expander("Retrieval diagnostics"):
+            for result in st.session_state['analysis_results']:
+                st.markdown(f"**{result.get('metabolite', 'Unknown metabolite')}**")
+                for key, label in (("general", "General"),
+                                   ("context_specific", "Context-specific")):
+                    analysis = result.get(key)
+                    if analysis is None:
+                        continue
+                    st.write({
+                        "analysis": label,
+                        "query": analysis.get("query", ""),
+                        "retrieval_status": analysis.get("retrieval_status"),
+                        "summary_status": analysis.get("summary_status"),
+                        "search_pmids": analysis.get("search_pmids", []),
+                        "usable_pmids": analysis.get("pmids", []),
+                        "usage": analysis.get("usage"),
+                    })
     except Exception as e:
         st.error(f"Error generating download: {e}")
     st.divider()
