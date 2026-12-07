@@ -1,47 +1,40 @@
-import requests
-import xml.etree.ElementTree as ElementTree
 import os
-import time
-import random
 import tempfile
 import re
 import csv
 import io
 from collections.abc import Iterable
-from typing import List, Tuple
 from dotenv import load_dotenv
-from requests import Response
-from enum import Enum, auto
 from markdown_pdf import MarkdownPdf, Section
 from MyAI import MyAI
-from urllib.parse import urlencode
+from peptides import is_peptide, normalize_peptide_notation, is_valid_abstract
+from pubmed import (
+    CONTEXT_SEARCH_CAP,
+    GENERAL_SEARCH_CAP,
+    HEADERS,
+    NCBI_API_KEY,
+    NCBI_BASE_URL,
+    Method,
+    build_abstract_corpus,
+    build_abstract_records,
+    build_pubmed_query,
+    create_url,
+    exponential_backoff_request,
+    fetch_abstracts,
+    fetch_article_records,
+    format_abstract_corpus,
+    search_pubmed,
+)
+import usage
+from usage import MODEL_PRICING, estimate_model_cost
 
 # --- Configuration & Setup ---
-NCBI_BASE_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/"
-HEADERS = {'Content-Type': 'application/json'}
-GENERAL_SEARCH_CAP = 25
-CONTEXT_SEARCH_CAP = 100
 RETRIEVAL_STATUSES = {"abstracts_retrieved", "no_results", "no_usable_abstracts", "error"}
 SUMMARY_STATUSES = {"complete", "no_relevant_results", "not_analyzed", "error"}
-AMINO_ACIDS = {'Ala', 'Arg', 'Asn', 'Asp', 'Cys',
-               'Glu', 'Gln', 'Gly', 'His', 'Ile',
-               'Leu', 'Lys', 'Met', 'Phe', 'Pro',
-               'Ser', 'Thr', 'Trp', 'Tyr', 'Val'}
 
 load_dotenv()
-NCBI_API_KEY = os.environ.get("NCBI_API_KEY")
 
 model_name = os.environ.get("OPENAI_MODEL", "gpt-6-luna")
-
-# Standard API rates in USD per million tokens, checked against the published
-# OpenAI pricing page on 2026-11-16. Update this table when rates change.
-MODEL_PRICING = {
-    "gpt-6-luna": {
-        "input_usd_per_million_tokens": 0.05,
-        "output_usd_per_million_tokens": 0.25,
-        "effective_date": "2026-11-16",
-    }
-}
 
 system_prompt = (
     "You are a biomedical literature assistant specializing in metabolite research. "
@@ -82,152 +75,6 @@ system_prompt = (
 
 my_ai = MyAI(model_name=model_name,system_prompt=system_prompt)
 
-class Method(Enum):
-    SEARCH = auto()
-    FETCH = auto()
-
-def exponential_backoff_request(url: str, method: str = "GET", payload: dict = None, max_retries: int = 5) -> (
-        requests.Response | None):
-    """
-        Makes an HTTP request with exponential backoff for handling rate limits (429) and server errors.
-    """
-    for attempt in range(max_retries):
-        try:
-            if method == "GET":
-                response = requests.get(url)
-            else:
-                response = requests.post(url, headers=HEADERS, json=payload)
-
-            if response.status_code != 429 and response.status_code < 500:
-                response.raise_for_status()
-                return response
-
-            if response.status_code == 429:
-                print(f"RATE LIMIT HIT (429) on attempt {attempt + 1}. Retrying...")
-            else:  # 5xx errors
-                print(f"Server Error ({response.status_code}) on attempt {attempt + 1}. Retrying...")
-
-            delay = (2 ** attempt) + random.uniform(0, 1)
-            print(f"Waiting for {delay:.2f} seconds before retry.")
-            time.sleep(delay)
-
-        except requests.exceptions.RequestException as e:
-            print(f"Request failed: {e}. Retrying...")
-            delay = (2 ** attempt) + random.uniform(0, 1)
-            time.sleep(delay)
-
-
-    raise RuntimeError(f"Failed to retrieve data after {max_retries} attempts.")
-
-def build_pubmed_query(metabolite: str, keyword: str = "") -> str:
-    """Build a PubMed query for a metabolite and optional keywords."""
-
-    def as_title_abstract_phrase(term: str) -> str:
-        # Remove surrounding quotes and any internal quotes so the term stays
-        # a single phrase in the generated query.
-        phrase = term.strip().strip('"').replace('"', "")
-        return f'"{phrase}"[tiab]'
-
-    metabolite_term = as_title_abstract_phrase(metabolite)
-    keywords = [
-        term.strip()
-        for term in re.split(r"[,;]", keyword or "")
-        if term.strip()
-    ]
-
-    if not keywords:
-        return metabolite_term
-
-    keyword_terms = " OR ".join(
-        as_title_abstract_phrase(term)
-        for term in keywords
-    )
-    return f"({metabolite_term}) AND ({keyword_terms})"
-
-def create_url(
-    query_value: str,
-    keyword: str = "",
-    method: Method = Method.SEARCH,
-    search_cap: int | None = None,
-) -> str:
-    """Create an ESearch or EFetch URL for PubMed."""
-
-    if method == Method.FETCH:
-        params = {
-            "db": "pubmed",
-            "id": query_value,
-            "retmode": "xml",
-            "rettype": "abstract",
-        }
-        endpoint = "efetch.fcgi"
-    else:
-        if search_cap is None:
-            search_cap = (
-                GENERAL_SEARCH_CAP if not (keyword or "").strip()
-                else CONTEXT_SEARCH_CAP
-            )
-        params = {
-            "db": "pubmed",
-            "term": build_pubmed_query(query_value, keyword),
-            "retmode": "json",
-            "retmax": search_cap,
-            "sort": "relevance",
-        }
-        endpoint = "esearch.fcgi"
-
-    if NCBI_API_KEY:
-        params["api_key"] = NCBI_API_KEY
-
-    return f"{NCBI_BASE_URL}{endpoint}?{urlencode(params)}"
-
-def is_peptide(metabolite: str) -> bool:
-    return all(part in AMINO_ACIDS
-               for part in metabolite.split("-"))
-
-def normalize_peptide_notation(abstract:str) -> str:
-    normalized = abstract
-    normalized = normalized.replace("·", "-")
-    normalized = normalized.replace("–", "-")
-    normalized = normalized.replace("—", "-")
-    normalized = normalized.replace("−", "-")
-    return normalized
-
-# Check if abstracts contain peptide of interest
-def is_valid_abstract(abstract: str, peptide: str) -> bool:
-    """Accept explicit three-letter peptide names, not subsequences of longer peptides."""
-    normalized = normalize_peptide_notation(abstract).casefold()
-    target = normalize_peptide_notation(peptide).casefold()
-    # A hyphen directly before or after the target means it is part of a larger
-    # peptide notation. Do not search or match one-letter amino-acid sequences.
-    target_pattern = re.compile(
-        rf"(?<![a-z]){re.escape(target)}(?![a-z])", re.IGNORECASE
-    )
-    for match in target_pattern.finditer(normalized):
-        if (match.start() > 0 and normalized[match.start() - 1] == "-") or (
-            match.end() < len(normalized) and normalized[match.end()] == "-"
-        ):
-            continue
-        # Conservative guard for abstracts that explicitly describe the target
-        # as a sequence embedded in a larger protein or peptide.
-        start = max(0, match.start() - 100)
-        end = min(len(normalized), match.end() + 100)
-        context = normalized[start:end]
-        if re.search(
-            r"(?:protein|polypeptide|larger peptide|peptide chain).{0,60}"
-            r"(?:containing|includes|including|contains|comprises|comprising|sequence|residue)",
-            context,
-            re.IGNORECASE | re.DOTALL,
-        ) or re.search(
-            r"(?:containing|includes|including|contains|comprises|comprising|sequence|residue)"
-            r".{0,60}(?:protein|polypeptide|larger peptide|peptide chain)",
-            context,
-            re.IGNORECASE | re.DOTALL,
-        ):
-            continue
-        return True
-    return False
-
-
 def is_one_sentence(summary: str) -> bool:
     """Check that a model summary has one sentence-ending mark."""
     text = re.sub(r"\[PMID:\s*\d+\]", "", summary, flags=re.IGNORECASE).strip()
@@ -241,111 +88,6 @@ def is_one_sentence(summary: str) -> bool:
     protected = re.sub(r"(?<=\d)\.(?=\d)", "<DECIMAL>", protected)
     endings = re.findall(r"[.!?]+(?=(?:[\"')\]]*)\s|(?:[\"')\]]*)$)", protected)
     return len(endings) == 1 and bool(re.search(r"[.!?][\"')\]]*$", protected))
-
-def build_abstract_records(response: Response, metabolite: str) -> dict[str, dict]:
-    """
-    Extracts info from each article to create a string of combined abstracts
-    :param metabolite: str
-    :param response: Response
-    :return: str
-    """
-    root = ElementTree.fromstring(response.text)
-    records = {}
-    seen_pmids = set()
-
-    for article in root.findall('.//PubmedArticle'):
-        pmid_el = article.find(".//PMID")
-        article_pmid = pmid_el.text if pmid_el is not None else "UnknownPMID"
-
-        title_el = article.find(".//ArticleTitle")
-        title = title_el.text if title_el is not None else "No Title"
-
-        if article_pmid in seen_pmids:
-            continue
-
-        seen_pmids.add(article_pmid)
-
-        author_el = article.find(".//Author/LastName")
-        author = author_el.text if author_el is not None else "Unknown"
-
-        abstract_text = ""
-        abstract_elements = article.findall('.//AbstractText')
-        peptide = is_peptide(metabolite)
-        for element in abstract_elements:
-            if element.text:
-                abstract_text += element.text + " "
-        if peptide:
-            normalized_abstract = normalize_peptide_notation(abstract_text)
-            if not is_valid_abstract(normalized_abstract, metabolite):
-                continue
-        if abstract_text:
-            records[str(article_pmid)] = {
-                "pmid": str(article_pmid),
-                "author": author,
-                "title": title,
-                "abstract": abstract_text.strip(),
-            }
-
-    return records
-
-
-def format_abstract_corpus(records: Iterable[dict]) -> str:
-    return "\n\n".join(
-        f"--- ARTICLE PMID {record['pmid']} | AUTHOR: {record['author']}\n"
-        f"TITLE: {record['title']}---\n{record['abstract']}"
-        for record in records
-    )
-
-
-def build_abstract_corpus(response: Response, metabolite: str) -> str:
-    """Retain the existing string corpus interface for individual XML responses."""
-    return format_abstract_corpus(build_abstract_records(response, metabolite).values())
-
-def fetch_abstracts(metabolite: str, keyword: str) -> Tuple[str, List[str]] | None:
-    """
-    Executes ESearch and EFetch using the matching general or focused search cap.
-    Returns a single concatenated abstract string and a list of PMIDs.
-    """
-    esearch_url = create_url(metabolite, keyword, Method.SEARCH)
-    response = exponential_backoff_request(esearch_url)
-    if not response:
-        return "", []
-
-    search_data = response.json()
-    pmids = search_data['esearchresult']['idlist']
-    if not pmids:
-        return "", []
-
-    pmid_list_str = ",".join(pmids)
-    efetch_url = create_url(pmid_list_str, keyword, Method.FETCH)
-    response = exponential_backoff_request(efetch_url)
-    if not response:
-        return "", []
-
-    combined_abstract_text = build_abstract_corpus(response, metabolite)
-    included_pmids = re.findall(r"--- ARTICLE PMID (\d+)", combined_abstract_text)
-    return combined_abstract_text.strip(), included_pmids
-
-
-def search_pubmed(metabolite: str, keyword: str = "") -> tuple[str, list[str]]:
-    """Search PubMed and return the exact query plus its ordered PMID list."""
-    query = build_pubmed_query(metabolite, keyword)
-    url = create_url(metabolite, keyword, Method.SEARCH)
-    response = exponential_backoff_request(url)
-    if response is None:
-        raise RuntimeError("PubMed search returned no response.")
-    return query, [str(pmid) for pmid in response.json()["esearchresult"]["idlist"]]
-
-
-def fetch_article_records(pmids: list[str], metabolite: str) -> dict[str, dict]:
-    """Fetch a deduplicated PMID list once and return usable abstract records."""
-    if not pmids:
-        return {}
-    url = create_url(",".join(pmids), method=Method.FETCH)
-    response = exponential_backoff_request(url)
-    if response is None:
-        raise RuntimeError("PubMed abstract retrieval returned no response.")
-    return build_abstract_records(response, metabolite)
 
 def analyze_abstract(combined_abstracts: str, task: str) -> dict:
     input_text = task + combined_abstracts
@@ -796,57 +538,9 @@ def analyze_metabolite(
     }
 
 
-def estimate_model_cost(model: str, input_tokens: int | None, output_tokens: int | None) -> dict:
-    """Estimate standard API cost from token usage; return unavailable when unknown."""
-    pricing = MODEL_PRICING.get(model)
-    if (pricing is None or not isinstance(input_tokens, int) or input_tokens < 0
-            or not isinstance(output_tokens, int) or output_tokens < 0):
-        return {
-            "model": model,
-            "input_tokens": input_tokens,
-            "output_tokens": output_tokens,
-            "estimated_usd": None,
-            "rate_effective_date": pricing["effective_date"] if pricing else None,
-        }
-
-    estimated_usd = (
-        input_tokens * pricing["input_usd_per_million_tokens"]
-        + output_tokens * pricing["output_usd_per_million_tokens"]
-    ) / 1_000_000
-    return {
-        "model": model,
-        "input_tokens": input_tokens,
-        "output_tokens": output_tokens,
-        "estimated_usd": estimated_usd,
-        "rate_effective_date": pricing["effective_date"],
-    }
-
-
 def aggregate_model_usage(usage_records: list[dict]) -> dict:
-    """Aggregate successful model calls without treating unknown counts as zero."""
-    models = list(dict.fromkeys(record.get("model") for record in usage_records))
-    model = models[0] if len(models) == 1 else (", ".join(models) if models else model_name)
-    input_counts = [record.get("usage", {}).get("input_tokens") for record in usage_records]
-    output_counts = [record.get("usage", {}).get("output_tokens") for record in usage_records]
-    input_tokens = sum(input_counts) if input_counts and all(
-        isinstance(count, int) and count >= 0 for count in input_counts
-    ) else None
-    output_tokens = sum(output_counts) if output_counts and all(
-        isinstance(count, int) and count >= 0 for count in output_counts
-    ) else None
-    total_tokens = input_tokens + output_tokens if (
-        input_tokens is not None and output_tokens is not None
-    ) else None
-    cost = estimate_model_cost(model, input_tokens, output_tokens)
-    return {
-        "model": model,
-        "input_tokens": input_tokens,
-        "output_tokens": output_tokens,
-        "total_tokens": total_tokens,
-        "estimated_usd": cost["estimated_usd"],
-        "rate_effective_date": cost["rate_effective_date"],
-        "successful_calls": len(usage_records),
-    }
+    """Compatibility wrapper for the usage module's run-level aggregation."""
+    return usage.aggregate_model_usage(usage_records, default_model=model_name)
 
 
 def main(metabolite: str, keyword: str):
