@@ -1,0 +1,144 @@
+"""Static type contracts for the metabolite analyzer's existing dictionaries.
+
+These definitions document runtime data only. They do not validate, transform,
+or replace the dictionaries produced by the application.
+"""
+
+from typing import Literal, TypedDict
+
+
+RetrievalStatus = Literal[
+    "abstracts_retrieved",
+    "no_results",
+    "no_usable_abstracts",
+    "error",
+]
+
+SummaryStatus = Literal[
+    "complete",
+    "no_relevant_results",
+    "not_analyzed",
+    "error",
+]
+
+ModelStatus = Literal["complete", "no_relevant_results"]
+AnalysisName = Literal["general", "context_specific"]
+WorkbookStatus = Literal[
+    "complete",
+    "no_search_results",
+    "no_usable_abstracts",
+    "no_relevant_results",
+    "error",
+    "",
+]
+CsvRetrievalStatus = RetrievalStatus | Literal["not_applicable"]
+CsvSummaryStatus = SummaryStatus | Literal["not_applicable"]
+ReferenceOrigin = Literal["General", "Context-specific", "Both"]
+
+
+class TokenUsage(TypedDict):
+    """OpenAI response token counts; unavailable values remain ``None``."""
+
+    input_tokens: int | None
+    output_tokens: int | None
+    total_tokens: int | None
+
+
+class ArticleRecord(TypedDict):
+    """Usable PubMed article record passed to an independent analysis."""
+
+    pmid: str
+    author: str
+    title: str
+    abstract: str
+
+
+class ModelResponse(TypedDict):
+    """Parsed API response returned by ``MyAI.generate_response``."""
+
+    status: ModelStatus
+    summary: str
+    usage: TokenUsage
+    response_id: str | None
+
+
+class AnalysisResult(TypedDict):
+    """Result for one general or context-specific analysis."""
+
+    query: str
+    retrieval_status: RetrievalStatus
+    summary_status: SummaryStatus
+    summary: str
+    search_pmids: list[str]
+    pmids: list[str]
+    usage: TokenUsage | None
+
+
+class MetaboliteResult(TypedDict):
+    """Top-level result returned for one input metabolite."""
+
+    metabolite: str
+    keyword: str
+    general: AnalysisResult
+    context_specific: AnalysisResult | None
+
+
+class ModelUsageRecord(TypedDict):
+    """One successful model call recorded separately from report results."""
+
+    model: str
+    analysis: AnalysisName
+    metabolite: str
+    usage: TokenUsage
+    response_id: str | None
+
+
+class AggregatedUsage(TypedDict):
+    """Run-level token and cost summary shown by the Streamlit interface."""
+
+    model: str
+    input_tokens: int | None
+    output_tokens: int | None
+    total_tokens: int | None
+    estimated_usd: float | None
+    rate_effective_date: str | None
+    successful_calls: int
+
+
+ExcelSummaryRow = TypedDict(
+    "ExcelSummaryRow",
+    {
+        "Metabolite": str,
+        "General Summary": str,
+        "General Status": WorkbookStatus,
+        "Context-specific Summary": str,
+        "Context-specific Status": WorkbookStatus,
+    },
+)
+
+ReferenceRow = TypedDict(
+    "ReferenceRow",
+    {
+        "Metabolite": str,
+        "PMID": str,
+        "PubMed URL": str,
+        "Analysis": ReferenceOrigin,
+    },
+)
+
+
+CsvRow = TypedDict(
+    "CsvRow",
+    {
+        "Metabolite": str,
+        "Keyword": str,
+        "General Summary": str,
+        "General Retrieval Status": CsvRetrievalStatus,
+        "General Summary Status": CsvSummaryStatus,
+        "General PMIDs": str,
+        "Context-specific Summary": str,
+        "Context-specific Retrieval Status": CsvRetrievalStatus,
+        "Context-specific Summary Status": CsvSummaryStatus,
+        "Context-specific PMIDs": str,
+    },
+)
