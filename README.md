@@ -1,6 +1,6 @@
 # PubMed Metabolite Analyzer (NCBI & OpenAI)
 
-This Streamlit application searches PubMed through NCBI E-utilities, retrieves relevant abstracts for metabolites, and uses the OpenAI Responses API to produce a concise, evidence-based summary. Optional comma- or semicolon-separated keywords can focus both the PubMed search and the model summary.
+This Streamlit application searches PubMed through NCBI E-utilities, retrieves abstracts for metabolites, and uses the OpenAI Responses API to produce concise, evidence-based summaries. With an optional keyword, it runs separate general and context-specific searches and analyses.
 
 The default model is `gpt-6-luna`. The model and API key are configurable through environment variables.
 
@@ -30,21 +30,27 @@ OPENAI_MODEL=gpt-6-luna
 streamlit run ClientUI.py
 ```
 
-Upload a CSV file whose first column is named `Metabolites`, enter optional search keywords, agree to the NCBI terms, and start the analysis. Each metabolite is searched with the metabolite phrase AND the supplied keyword alternatives, with terms restricted to PubMed title and abstract fields.
+Upload a CSV file whose first column is named `Metabolites`, enter optional search keywords, agree to the NCBI terms, and start the analysis. The general search uses the metabolite phrase alone and retrieves up to 25 results. If keywords are supplied, a second search combines the metabolite phrase with the comma- or semicolon-separated keyword alternatives and retrieves up to 100 results. These limits are independent. Search terms remain restricted to PubMed title and abstract fields.
 
 ## Results and downloads
 
-The app returns one concise sentence per metabolite and offers PDF, CSV, and Excel workbook downloads:
+Each generated summary is validated to contain exactly one sentence. With a keyword, results include a general summary and a context-specific summary, each with its own status and validated citations; without a keyword, only the general summary is generated. The app offers PDF, CSV, and Excel workbook downloads:
 
 - The PDF formats validated PMID citations as clickable PubMed links.
-- The CSV contains one row per metabolite with `Metabolite`, `Summary`, `Status`, and `PMIDs` columns. PMID values are plain text.
-- The Excel workbook contains a `Summaries` sheet and a `References` sheet with clickable PubMed links.
+- The CSV contains one row per metabolite with separate summary, retrieval status, summary status, and cited-PMID columns for both analyses, plus the keyword.
+- The Excel `Summaries` sheet contains `Metabolite`, `General Summary`, `General Status`, `Context-specific Summary`, and `Context-specific Status`. Its compact statuses are `complete`, `no_search_results`, `no_usable_abstracts`, `no_relevant_results`, or `error`; the context-specific cells are blank when no keyword was supplied. `References` retains its existing columns and lists only cited PMIDs, with clickable PubMed links and a `General`, `Context-specific`, or `Both` origin.
 
-Statuses distinguish `complete` (a relevant function was summarized), `no_relevant_results` (abstracts were retrieved but did not support a function relevant to the focus), `no_results` (no abstracts were retrieved), and `error` (processing failed). Citations are checked against PMIDs in the retrieved abstract corpus before they are linked or exported.
+Detailed retrieval status remains independent of summary status in the internal result records and Streamlit diagnostics. Retrieval values are `abstracts_retrieved`, `no_results`, `no_usable_abstracts`, and `error`; summary values are `complete`, `no_relevant_results`, `not_analyzed`, and `error`. The diagnostics expander shows each query and searched/usable PMIDs. Citations are checked against the PMIDs available to that analysis before they are linked or exported. The CSV continues to expose detailed retrieval and summary status columns for both analyses.
+
+For peptide inputs, evidence is limited to explicit standalone three-letter peptide notation. Matches embedded in larger hyphenated peptide sequences or described as part of a larger protein are excluded. Search is not broadened to one-letter amino-acid sequences.
 
 After analysis, the app displays input, output, and total token counts and an estimated API cost separately from the downloadable report. The estimate uses the configured model's standard, uncached input/output rates. The `gpt-6-luna` rates in the application were checked on 2026-11-16 and are stored with an effective date in `MetaboliteAnalyzer.py`; rates may change. Prompt caching, account-specific pricing, and billing adjustments can make the estimate differ from the billed amount. Unknown token usage or an unconfigured model rate is shown as unavailable.
 
-The OpenAI request uses structured JSON output. It does not set a temperature; the model/API default applies. The request uses the system instructions and schema to enforce the status and summary fields. NCBI retrieval and its rate-limiting behavior remain separate from model summarization.
+The OpenAI request uses structured JSON output. It does not set a temperature; the model/API default applies. The request uses system instructions and schema validation for status and summary fields, followed by application validation that rejects summaries that are not exactly one sentence. The prompt asks for the main supported finding in a concise sentence rather than trying to include every finding. NCBI retrieval and its rate-limiting behavior remain separate from model summarization.
+
+## Manual scientific evaluation checklist
+
+Automated regression tests use mocked responses and do not contact PubMed or OpenAI. Before scientific use, follow the separate checklist in [`docs/evaluation/manual-scientific-evaluation.md`](docs/evaluation/manual-scientific-evaluation.md). It defines a fixed comparison set and separates retrieved-PMID coverage review from summary-quality review. Live API evaluation requires explicit authorization.
 
 ## Configuration and troubleshooting
 
