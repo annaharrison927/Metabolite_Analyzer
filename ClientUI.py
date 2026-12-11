@@ -2,6 +2,7 @@ import streamlit as st
 import pandas as pd
 import time
 import MetaboliteAnalyzer
+from MyAI import MyAI
 
 st.set_page_config(page_title="Metabolite AI Research Assistant", layout="wide")
 st.title('Metabolite Analyzer')
@@ -159,11 +160,13 @@ if st.button('Click to start analysis'):
         results = []
         model_usage_records = []
         metabolites = dataframe['Metabolites'].tolist()
+        ai_client = MyAI(model_name=MetaboliteAnalyzer.model_name)
         progress_text = st.empty()
         progress_bar = st.progress(0)
         for i, metabolite in enumerate(metabolites):
             result = MetaboliteAnalyzer.analyze_metabolite(
-                metabolite, keyword, usage_collector=model_usage_records
+                metabolite, keyword, usage_collector=model_usage_records,
+                ai_client=ai_client,
             )
             results.append(result)
             percent_completed = (i+1)/len(metabolites)

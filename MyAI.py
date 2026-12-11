@@ -23,10 +23,9 @@ class MyAI:
         "additionalProperties": False,
     }
 
-    def __init__(self, model_name: str, system_prompt: str):
+    def __init__(self, model_name: str):
         self.api_key = os.environ.get("OPENAI_API_KEY")
         self.model_name = model_name
-        self.system_prompt = system_prompt
         self.client = None
 
     def _get_client(self) -> OpenAI:
@@ -40,10 +39,10 @@ class MyAI:
             self.client = OpenAI(api_key=api_key, max_retries=4, timeout=60.0)
         return self.client
 
-    def generate_response(self, input_text: str) -> dict:
+    def generate_response(self, *, input_text: str, system_prompt: str) -> dict:
         response = self._get_client().responses.create(
             model=self.model_name,
-            instructions=self.system_prompt,
+            instructions=system_prompt,
             input=input_text,
             text={
                 "format": {
