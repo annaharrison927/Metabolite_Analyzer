@@ -94,11 +94,12 @@ def analyze_abstract(
     summary = summary.strip()
     if not is_one_sentence(summary):
         raise ValueError("Model summary must be exactly one sentence")
-    validate_citations(summary, eligible_pmids)
+    cited_pmids = validate_citations(summary, eligible_pmids)
 
     return {
         "status": status,
         "summary": summary,
+        "cited_pmids": cited_pmids,
         "usage": response.get("usage"),
         "response_id": response.get("response_id"),
     }
