@@ -3,6 +3,8 @@ import pandas as pd
 import time
 import MetaboliteAnalyzer
 from MyAI import MyAI
+import exports
+import usage
 
 st.set_page_config(page_title="Metabolite AI Research Assistant", layout="wide")
 st.title('Metabolite Analyzer')
@@ -89,11 +91,11 @@ if st.session_state['analysis_results']:
         output_format = st.selectbox(
             "Output format", ["PDF", "CSV", "Excel workbook"], key="output_format"
         )
-        report_markdown = MetaboliteAnalyzer.build_markdown_report(
+        report_markdown = exports.build_markdown_report(
             st.session_state['analysis_results']
         )
         if output_format == "PDF":
-            report_data = MetaboliteAnalyzer.get_pdf_bytes(report_markdown)
+            report_data = exports.get_pdf_bytes(report_markdown)
             st.download_button(
                 label="Download PDF Report",
                 data=report_data,
@@ -101,7 +103,7 @@ if st.session_state['analysis_results']:
                 mime="application/pdf"
             )
         elif output_format == "CSV":
-            report_data = MetaboliteAnalyzer.get_csv_bytes(
+            report_data = exports.get_csv_bytes(
                 st.session_state['analysis_results']
             )
             st.download_button(
@@ -111,7 +113,7 @@ if st.session_state['analysis_results']:
                 mime="text/csv"
             )
         else:
-            report_data = MetaboliteAnalyzer.get_xlsx_bytes(
+            report_data = exports.get_xlsx_bytes(
                 st.session_state['analysis_results']
             )
             st.download_button(
@@ -125,7 +127,7 @@ if st.session_state['analysis_results']:
                 st.markdown(report_markdown)
             else:
                 st.dataframe(
-                    pd.DataFrame(MetaboliteAnalyzer.get_excel_summary_rows(
+                    pd.DataFrame(exports.get_excel_summary_rows(
                         st.session_state['analysis_results']
                     )),
                     use_container_width=True,
@@ -174,8 +176,8 @@ if st.button('Click to start analysis'):
             progress_text.text(f'{percent_completed * 100}% complete')
         progress_text.text('Done!')
         st.session_state['analysis_results'] = results
-        st.session_state['model_usage'] = MetaboliteAnalyzer.aggregate_model_usage(
-            model_usage_records
+        st.session_state['model_usage'] = usage.aggregate_model_usage(
+            model_usage_records, default_model=MetaboliteAnalyzer.model_name
         )
         st.rerun()
 
