@@ -69,6 +69,7 @@ class AnalysisResult(TypedDict):
     retrieval_status: RetrievalStatus
     summary_status: SummaryStatus
     summary: str
+    cited_pmids: list[str]
     search_pmids: list[str]
     pmids: list[str]
     usage: TokenUsage | None
