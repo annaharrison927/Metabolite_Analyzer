@@ -7,7 +7,9 @@ or replace the dictionaries produced by the application.
 from typing import Literal, TypedDict
 
 
-KeggStatus = Literal["matched", "no_match", "ambiguous", "error", "not_requested"]
+KeggStatus = Literal[
+    "matched", "no_match", "ambiguous", "error", "not_requested", "not_searchable"
+]
 KeggMatchBasis = Literal["exact_primary_name", "exact_synonym"]
 KeggStereochemistryStatus = Literal[
     "consistent", "unspecified_in_input", "conflicting", "not_applicable"
@@ -168,6 +170,7 @@ ExcelSummaryRow = TypedDict(
         "General Status": WorkbookStatus,
         "Context-specific Summary": str,
         "Context-specific Status": WorkbookStatus,
+        "KEGG Identification": str,
     },
 )
 
@@ -195,5 +198,6 @@ CsvRow = TypedDict(
         "Context-specific Retrieval Status": CsvRetrievalStatus,
         "Context-specific Summary Status": CsvSummaryStatus,
         "Context-specific PMIDs": str,
+        "KEGG Identification": str,
     },
 )
