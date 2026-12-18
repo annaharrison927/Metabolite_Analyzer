@@ -1,7 +1,9 @@
 import os
+from typing import TYPE_CHECKING
 from dotenv import load_dotenv
 from MyAI import MyAI
 import analysis
+from models import KeggResult, unavailable_kegg_result
 from pubmed import (
     NCBI_API_KEY,
     build_pubmed_query,
@@ -10,12 +12,29 @@ from pubmed import (
     search_pubmed,
 )
 
+if TYPE_CHECKING:
+    from kegg import KeggLookup
+
 # --- Configuration & Setup ---
 RETRIEVAL_STATUSES = {"abstracts_retrieved", "no_results", "no_usable_abstracts", "error"}
 
 load_dotenv()
 
 model_name = os.environ.get("OPENAI_MODEL", "gpt-6-luna")
+
+
+def _lookup_kegg(
+    metabolite: str, enabled: bool, lookup: "KeggLookup | None"
+) -> KeggResult:
+    if not enabled:
+        return unavailable_kegg_result("not_requested")
+    if lookup is None:
+        raise ValueError("KEGG lookup is enabled but no KeggLookup instance was supplied.")
+    try:
+        return lookup.lookup(metabolite)
+    except Exception as exc:
+        return unavailable_kegg_result("error", str(exc))
+
 
 def _empty_analysis(query: str, retrieval_status: str, message: str) -> dict:
     if retrieval_status not in RETRIEVAL_STATUSES:
@@ -109,10 +128,14 @@ def process_metabolite(
     keyword: str = "",
     usage_collector: list[dict] | None = None,
     ai_client: MyAI | None = None,
+    *,
+    enable_kegg: bool = False,
+    kegg_lookup: "KeggLookup | None" = None,
 ) -> dict:
     """Run independent general and optional context-specific analyses."""
     metabolite = str(metabolite)
     keyword = keyword or ""
+    kegg_result = _lookup_kegg(metabolite, enable_kegg, kegg_lookup)
     if ai_client is None:
         ai_client = MyAI(model_name=model_name)
     include_context = bool(keyword.strip())
@@ -173,6 +196,7 @@ def process_metabolite(
         "keyword": keyword.strip(),
         "general": analyses["general"],
         "context_specific": analyses.get("context_specific"),
+        "kegg": kegg_result,
     }
 
 def analyze_metabolite(
@@ -180,6 +204,9 @@ def analyze_metabolite(
     keyword: str,
     usage_collector: list[dict] | None = None,
     ai_client: MyAI | None = None,
+    *,
+    enable_kegg: bool = False,
+    kegg_lookup: "KeggLookup | None" = None,
 ) -> dict:
     if not NCBI_API_KEY:
         error = "NCBI API key not found. Check your .env file."
@@ -188,7 +215,7 @@ def analyze_metabolite(
     else:
         return process_metabolite(
             metabolite, keyword=keyword, usage_collector=usage_collector,
-            ai_client=ai_client,
+            ai_client=ai_client, enable_kegg=enable_kegg, kegg_lookup=kegg_lookup,
         )
     failed = {
         "query": "",
@@ -204,4 +231,5 @@ def analyze_metabolite(
         "metabolite": str(metabolite), "keyword": (keyword or "").strip(),
         "general": dict(failed),
         "context_specific": dict(failed) if (keyword or "").strip() else None,
+        "kegg": _lookup_kegg(str(metabolite), enable_kegg, kegg_lookup),
     }
