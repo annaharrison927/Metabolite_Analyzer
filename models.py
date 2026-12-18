@@ -42,6 +42,24 @@ class KeggResult(TypedDict):
     error: str | None
 
 
+def unavailable_kegg_result(
+    status: Literal["not_requested", "error"], error: str | None = None
+) -> KeggResult:
+    """Build a result when no KEGG identification is available."""
+    return {
+        "status": status,
+        "kegg_id": None,
+        "compound_name": None,
+        "match_basis": None,
+        "stereochemistry_status": None,
+        "formula": None,
+        "exact_mass": None,
+        "external_ids": {"cas": [], "pubchem": [], "chebi": [], "lipid_maps": []},
+        "classifications": [],
+        "error": error,
+    }
+
+
 RetrievalStatus = Literal[
     "abstracts_retrieved",
     "no_results",
@@ -117,6 +135,7 @@ class MetaboliteResult(TypedDict):
     keyword: str
     general: AnalysisResult
     context_specific: AnalysisResult | None
+    kegg: KeggResult
 
 
 class ModelUsageRecord(TypedDict):
