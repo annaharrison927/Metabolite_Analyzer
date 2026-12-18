@@ -57,7 +57,41 @@ def overall_analysis_status(analysis: dict | None) -> str:
 SUMMARY_SHEET_COLUMNS = [
     "Metabolite", "General Summary", "General Status",
     "Context-specific Summary", "Context-specific Status",
+    "KEGG Identification",
 ]
+
+
+def format_kegg_identification(result: dict) -> str:
+    """Format a metabolite's KEGG result consistently for every report."""
+    if "kegg" not in result:
+        return "Not requested"
+    lookup = result["kegg"]
+    if not isinstance(lookup, dict):
+        return "Invalid KEGG result"
+    status = lookup.get("status")
+    if not isinstance(status, str):
+        return "Invalid KEGG result"
+    labels = {
+        "not_requested": "Not requested",
+        "not_searchable": "Not searchable (unsupported characters)",
+        "no_match": "No exact match",
+        "ambiguous": "Ambiguous match",
+        "error": "Lookup error",
+    }
+    if status in labels:
+        return labels[status]
+    if status != "matched":
+        return "Invalid KEGG result"
+    compound_id = lookup.get("kegg_id")
+    name = lookup.get("compound_name")
+    stereo = lookup.get("stereochemistry_status")
+    if (not isinstance(compound_id, str) or not re.fullmatch(r"C\d{5}", compound_id)
+            or not isinstance(name, str) or not name.strip()
+            or not isinstance(stereo, str)
+            or stereo not in {"consistent", "unspecified_in_input", "not_applicable"}):
+        return "Invalid KEGG result"
+    qualification = " (input stereochemistry unspecified)" if stereo == "unspecified_in_input" else ""
+    return f"{compound_id} — {name}{qualification}"
 
 
 def get_excel_summary_rows(results: list[dict]) -> list[dict]:
@@ -72,6 +106,7 @@ def get_excel_summary_rows(results: list[dict]) -> list[dict]:
             "General Status": overall_analysis_status(general),
             "Context-specific Summary": context.get("summary", "") if context else "",
             "Context-specific Status": overall_analysis_status(context),
+            "KEGG Identification": format_kegg_identification(result),
         })
     return rows
 
@@ -82,6 +117,7 @@ def build_markdown_report(results: list[dict]) -> str:
     for result in results:
         metabolite = result.get("metabolite", "Unknown metabolite")
         report += f"\n## {metabolite}\n"
+        report += f"\nKEGG Identification: {format_kegg_identification(result)}\n"
         for key, title in (("general", "General summary"),
                            ("context_specific", "Context-specific summary")):
             analysis = result.get(key)
@@ -107,13 +143,15 @@ def get_csv_bytes(results: list[dict]) -> bytes:
         "General Summary", "General Retrieval Status", "General Summary Status", "General PMIDs",
         "Context-specific Summary", "Context-specific Retrieval Status",
         "Context-specific Summary Status", "Context-specific PMIDs",
+        "KEGG Identification",
     ]
     writer = csv.DictWriter(output, fieldnames=fieldnames)
     writer.writeheader()
 
     for result in results:
         row = {"Metabolite": result.get("metabolite", ""),
-               "Keyword": result.get("keyword", "")}
+               "Keyword": result.get("keyword", ""),
+               "KEGG Identification": format_kegg_identification(result)}
         for key, prefix in (("general", "General"),
                             ("context_specific", "Context-specific")):
             analysis = result.get(key) or {}
@@ -190,7 +228,7 @@ def get_xlsx_bytes(results: list[dict]) -> bytes:
             pmid_cell.hyperlink = url
             pmid_cell.style = "Hyperlink"
 
-    for column, width in {"A": 24, "B": 90, "C": 24, "D": 90, "E": 24}.items():
+    for column, width in {"A": 24, "B": 90, "C": 24, "D": 90, "E": 24, "F": 52}.items():
         summaries_sheet.column_dimensions[column].width = width
     for row in summaries_sheet.iter_rows(min_row=2):
         summaries_sheet.row_dimensions[row[0].row].height = 45
