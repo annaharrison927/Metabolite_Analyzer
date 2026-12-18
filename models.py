@@ -7,6 +7,41 @@ or replace the dictionaries produced by the application.
 from typing import Literal, TypedDict
 
 
+KeggStatus = Literal["matched", "no_match", "ambiguous", "error", "not_requested"]
+KeggMatchBasis = Literal["exact_primary_name", "exact_synonym"]
+KeggStereochemistryStatus = Literal[
+    "consistent", "unspecified_in_input", "conflicting", "not_applicable"
+]
+
+
+class KeggExternalIds(TypedDict):
+    cas: list[str]
+    pubchem: list[str]
+    chebi: list[str]
+    lipid_maps: list[str]
+
+
+class KeggClassification(TypedDict):
+    hierarchy: str
+    brite_id: str
+    path: list[str]
+
+
+class KeggResult(TypedDict):
+    """KEGG lookup metadata, independent of the input identification confidence."""
+
+    status: KeggStatus
+    kegg_id: str | None
+    compound_name: str | None
+    match_basis: KeggMatchBasis | None
+    stereochemistry_status: KeggStereochemistryStatus | None
+    formula: str | None
+    exact_mass: str | None
+    external_ids: KeggExternalIds
+    classifications: list[KeggClassification]
+    error: str | None
+
+
 RetrievalStatus = Literal[
     "abstracts_retrieved",
     "no_results",
