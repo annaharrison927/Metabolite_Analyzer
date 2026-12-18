@@ -49,6 +49,10 @@ st.text_input("Please enter keyword(s) you would like to add to the search query
               "(e.g.: \"Maize\" or \"Human health\"):", key="keyword")
 keyword = st.session_state.keyword
 
+enable_kegg = st.checkbox("Enable KEGG lookup", value=False)
+st.caption("Optional lookup sends metabolite names to the external KEGG service "
+           "and may increase processing time.")
+
 def show_progress():
     latest_iteration = st.empty()
     bar = st.progress(0)
@@ -163,12 +167,17 @@ if st.button('Click to start analysis'):
         model_usage_records = []
         metabolites = dataframe['Metabolites'].tolist()
         ai_client = MyAI(model_name=MetaboliteAnalyzer.model_name)
+        kegg_lookup = None
+        if enable_kegg:
+            from kegg import KeggLookup
+
+            kegg_lookup = KeggLookup()
         progress_text = st.empty()
         progress_bar = st.progress(0)
         for i, metabolite in enumerate(metabolites):
             result = MetaboliteAnalyzer.analyze_metabolite(
                 metabolite, keyword, usage_collector=model_usage_records,
-                ai_client=ai_client,
+                ai_client=ai_client, enable_kegg=enable_kegg, kegg_lookup=kegg_lookup,
             )
             results.append(result)
             percent_completed = (i+1)/len(metabolites)
