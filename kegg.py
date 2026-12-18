@@ -17,6 +17,9 @@ from models import KeggClassification, KeggResult, KeggStatus, KeggStereochemist
 
 BASE_URL = "https://rest.kegg.jp"
 COMPOUND_ID = re.compile(r"C\d{5}")
+# These characters produced HTTP 400 or 404 in KEGG find/compound probes.
+# Reject both braces as a pair when either occurs in a name.
+UNSEARCHABLE_CHARACTERS = frozenset("{},%:#/")
 _request_lock = Lock()
 _last_request = 0.0
 _STEREO = re.compile(
@@ -104,6 +107,8 @@ def kegg_request(endpoint: str) -> str:
 
 def search_compound(name: str) -> list[tuple[str, list[str]]]:
     """Return compound IDs and names from the KEGG find response."""
+    if UNSEARCHABLE_CHARACTERS.intersection(name):
+        raise ValueError("Name contains characters unsupported by KEGG search")
     response = kegg_request(f"find/compound/{quote(name, safe='')}")
     results = []
     for line in response.splitlines():
@@ -229,6 +234,8 @@ class KeggLookup:
         self._cache: dict[str, KeggResult] = {}
 
     def lookup(self, name: str) -> KeggResult:
+        if UNSEARCHABLE_CHARACTERS.intersection(name):
+            return _empty_result("not_searchable")
         normalized = normalize_name(name)
         if not normalized:
             return _empty_result("no_match")
